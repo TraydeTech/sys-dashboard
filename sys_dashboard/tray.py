@@ -1,124 +1,147 @@
-"""System tray icon with live stats."""
+"""System tray via AyatanaAppIndicator3 (native GNOME top bar)."""
 
+import os
+import tempfile
 import threading
 from gi.repository import GLib
 
 try:
-    import pystray
-    from PIL import Image, ImageDraw, ImageFont
+    import gi
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as AppIndicator
     _AVAILABLE = True
 except Exception:
-    _AVAILABLE = False
+    try:
+        gi.require_version("AppIndicator3", "0.1")
+        from gi.repository import AppIndicator3 as AppIndicator
+        _AVAILABLE = True
+    except Exception:
+        _AVAILABLE = False
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+    _PIL = True
+except Exception:
+    _PIL = False
+
 
 
 def _temp_color(temp: float) -> tuple:
     if temp < 60:
-        return (52, 199, 122)    # green
+        return (52, 199, 122)
     elif temp < 75:
-        return (244, 194, 13)    # yellow
+        return (244, 194, 13)
     elif temp < 85:
-        return (255, 115, 0)     # orange
-    return (230, 46, 46)         # red
+        return (255, 115, 0)
+    return (230, 46, 46)
 
 
-def _make_icon(temp: float, cpu: float) -> "Image.Image":
+def _make_icon_file(temp: float, cpu: float) -> str:
+    """Render icon to a temp PNG file and return its path."""
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
     color = _temp_color(temp)
 
-    # background circle
-    draw.ellipse([2, 2, 62, 62], fill=(30, 30, 46, 220))
+    # dark circle background
+    draw.ellipse([2, 2, 62, 62], fill=(30, 30, 46, 210))
 
-    # arc for temperature (gauge style)
+    # temperature arc
     span = int(270 * min(temp / 100.0, 1.0))
-    draw.arc([6, 6, 58, 58], start=-225, end=-225 + span,
-             fill=color, width=6)
+    draw.arc([7, 7, 57, 57], start=-225, end=-225 + span, fill=color, width=7)
 
     # CPU bar at bottom
+    draw.rectangle([10, 52, 54, 58], fill=(40, 40, 60, 180))
     bar_w = int(44 * min(cpu / 100.0, 1.0))
-    draw.rectangle([10, 52, 54, 58], fill=(40, 40, 60, 200))
     if bar_w > 0:
-        draw.rectangle([10, 52, 10 + bar_w, 58], fill=(96, 191, 255, 230))
+        draw.rectangle([10, 52, 10 + bar_w, 58], fill=(96, 191, 255, 220))
 
-    # temp label center
+    # temp label
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 14)
+        font = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 15)
     except Exception:
         font = ImageFont.load_default()
 
     label = f"{temp:.0f}°"
     bbox = draw.textbbox((0, 0), label, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    draw.text(((size - tw) / 2, (size - th) / 2 - 4), label, fill=color, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text(((size - tw) / 2, (size - th) / 2 - 5), label,
+              fill=color, font=font)
 
-    return img
+    path = os.path.join(tempfile.gettempdir(), "sys_dashboard_tray.png")
+    img.save(path)
+    return path
 
 
 class TrayIcon:
     def __init__(self):
-        self._icon = None
-        self._thread = None
+        self._indicator = None
         self._window = None
         self._app = None
-        self._temp = 0.0
-        self._cpu = 0.0
+        self._icon_path = None
 
     def start(self, window, app):
-        if not _AVAILABLE:
+        if not _AVAILABLE or not _PIL:
             return
         self._window = window
         self._app = app
 
-        def toggle(icon, item):
-            def _do():
-                if self._window.is_visible():
-                    self._window.hide()
-                else:
-                    self._window.present()
-                return False
-            GLib.idle_add(_do)
+        # render initial icon
+        self._icon_path = _make_icon_file(0.0, 0.0)
 
-        def quit_app(icon, item):
-            def _do():
-                icon.stop()
-                self._app.quit()
-                return False
-            GLib.idle_add(_do)
-
-        menu = pystray.Menu(
-            pystray.MenuItem("Mostrar/Ocultar", toggle),
-            pystray.MenuItem("Sair", quit_app),
-        )
-
-        self._icon = pystray.Icon(
+        self._indicator = AppIndicator.Indicator.new(
             "sys-dashboard",
-            _make_icon(self._temp, self._cpu),
-            self._tooltip(),
-            menu,
+            self._icon_path,
+            AppIndicator.IndicatorCategory.HARDWARE,
         )
+        self._indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
 
-        self._thread = threading.Thread(target=self._icon.run, daemon=True)
-        self._thread.start()
+        # AppIndicator needs a Gtk3 menu
+        import gi as _gi
+        try:
+            _gi.require_version("Gtk", "3.0")
+        except Exception:
+            pass
+        from gi.repository import Gtk as Gtk3
 
-    def _tooltip(self) -> str:
-        return f"Sys Dashboard — CPU: {self._cpu:.0f}% · Temp: {self._temp:.0f}°C"
+        menu = Gtk3.Menu()
+
+        item_show = Gtk3.MenuItem(label="Mostrar / Ocultar")
+        item_show.connect("activate", self._toggle)
+        menu.append(item_show)
+
+        item_quit = Gtk3.MenuItem(label="Sair")
+        item_quit.connect("activate", self._quit)
+        menu.append(item_quit)
+
+        menu.show_all()
+        self._indicator.set_menu(menu)
+
+    def _toggle(self, *_):
+        def _do():
+            if self._window.is_visible():
+                self._window.hide()
+            else:
+                self._window.present()
+            return False
+        GLib.idle_add(_do)
+
+    def _quit(self, *_):
+        def _do():
+            self._app.quit()
+            return False
+        GLib.idle_add(_do)
 
     def update(self, temp: float, cpu: float):
-        self._temp = temp
-        self._cpu = cpu
-        if self._icon:
-            try:
-                self._icon.icon = _make_icon(temp, cpu)
-                self._icon.title = self._tooltip()
-            except Exception:
-                pass
+        if not self._indicator or not _PIL:
+            return
+        try:
+            path = _make_icon_file(temp, cpu)
+            self._indicator.set_icon_full(path, f"CPU {cpu:.0f}% · {temp:.0f}°C")
+        except Exception:
+            pass
 
     def stop(self):
-        if self._icon:
-            try:
-                self._icon.stop()
-            except Exception:
-                pass
+        pass

@@ -12,6 +12,7 @@ Dashboard GTK4 de monitoramento do sistema em tempo real, desenvolvido para Ubun
 - **Memória** — RAM e swap usados/total
 - **Disco** — uso da partição raiz
 - **Bateria** — percentual, tensão, corrente, temperatura e status de carregamento
+- **Notificação de temperatura** — alerta crítico no desktop quando CPU ou GPU ultrapassar 80°C
 - Atualização automática a cada **2 segundos**
 - Tema claro/escuro alternável
 

@@ -8,6 +8,12 @@ from gi.repository import Gtk, Adw, GLib
 from .collector import collect
 from .widgets import TempGauge, MiniBar
 
+try:
+    from .tray import TrayIcon
+    _TRAY_AVAILABLE = True
+except Exception:
+    _TRAY_AVAILABLE = False
+
 CSS = """
 .card-title {
     font-size: 10px;
@@ -98,12 +104,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_size_request(300, 500)
         self._timer_id = None
         self._dark = True
+        self._tray = None
 
         self._apply_css()
         self._apply_theme()
         self._build_ui()
         self._refresh()
         self._timer_id = GLib.timeout_add(REFRESH_MS, self._on_timer)
+        self._init_tray(app)
 
     def _apply_css(self):
         provider = Gtk.CssProvider()
@@ -119,6 +127,15 @@ class MainWindow(Adw.ApplicationWindow):
             mgr.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         else:
             mgr.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+
+    def _init_tray(self, app):
+        if not _TRAY_AVAILABLE:
+            return
+        try:
+            self._tray = TrayIcon()
+            self._tray.start(self, app)
+        except Exception:
+            self._tray = None
 
     # ── UI builder ────────────────────────────────────────────────
 
@@ -559,6 +576,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         # footer
         self._lbl_update.set_label(f"Atualizado: {datetime.now().strftime('%H:%M:%S')}")
+
+        # tray
+        if self._tray:
+            max_temp = max(t.cpu_core0, t.cpu_core1, t.gpu)
+            try:
+                self._tray.update(max_temp, d.cpu_percent)
+            except Exception:
+                pass
+
         return True
 
     def _on_timer(self):

@@ -105,6 +105,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._timer_id = None
         self._dark = True
         self._tray = None
+        self._temp_alerted = False
 
         self._apply_css()
         self._apply_theme()
@@ -516,6 +517,21 @@ class MainWindow(Adw.ApplicationWindow):
             for c in ["temp-green", "temp-yellow", "temp-orange", "temp-red"]:
                 lbl.remove_css_class(c)
             lbl.add_css_class(_temp_class(val))
+
+        # temperature alert
+        max_temp = max(t.cpu_core0, t.cpu_core1, t.gpu)
+        if max_temp >= 80 and not self._temp_alerted:
+            self._temp_alerted = True
+            import subprocess
+            subprocess.Popen([
+                "notify-send",
+                "--urgency=critical",
+                "--icon=dialog-warning",
+                "⚠ Temperatura Alta!",
+                f"Temperatura atingiu {max_temp:.0f}°C — verifique o sistema.",
+            ])
+        elif max_temp < 75:
+            self._temp_alerted = False
 
         # fan
         rpm = t.fan_rpm

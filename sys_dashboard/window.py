@@ -136,6 +136,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._tray.start(self, app)
         except Exception:
             self._tray = None
+        self.connect("destroy", lambda _: self._tray and self._tray.stop())
 
     # ── UI builder ────────────────────────────────────────────────
 

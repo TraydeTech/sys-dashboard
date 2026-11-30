@@ -1,5 +1,7 @@
 # Sys Dashboard
 
+![Sys Dashboard](assets/screenshot.png)
+
 Dashboard GTK4 de monitoramento do sistema em tempo real, desenvolvido para Ubuntu com suporte a MacBook (via `applesmc`).
 
 ## Funcionalidades
